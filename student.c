@@ -22,43 +22,51 @@ double student_nbody(unsigned nbodies, double (*pos)[3], double cut2,
         return NAN;
     }
 
-    #pragma omp parallel for reduction(+:ene) schedule(static, 1) num_threads(thread_count)
-    //nbodies iterations
-    for (unsigned i = 0; i < nbodies; ++i) {
+    // Use one OpenMP thread team for both interaction calculation and force merging.
+    #pragma omp parallel num_threads(thread_count) reduction(+:ene)
+    {
+        int thread_id = omp_get_thread_num();
         double (*local_forces)[3] =
-            thread_forces + (size_t)omp_get_thread_num() * nbodies;
+            thread_forces + (size_t)thread_id * nbodies;
 
-        //for each iteration of the above for loop, there are
-        //nbodies-i-1 iterations
-        for (unsigned j = i + 1; j < nbodies; ++j) {
-            double rij[3], d2 = 0.0;
-
-            //3 iterations
-            for (unsigned k = 0; k < 3; ++k) {
-                rij[k] = pos[i][k] - pos[j][k];
-                d2 += rij[k] * rij[k];
-            }
-            if (d2 <= cut2) {
-                double d = sqrt(d2), d3 = d * d2;
+        #pragma omp for schedule(static, 1)
+        //nbodies iterations
+        for (unsigned i = 0; i < nbodies; ++i) {
+            //for each iteration of the above for loop, there are
+            //nbodies-i-1 iterations
+            for (unsigned j = i + 1; j < nbodies; ++j) {
+                double rij[3], d2 = 0.0;
 
                 //3 iterations
                 for (unsigned k = 0; k < 3; ++k) {
-                    double f = -rij[k] / d3;
-                    local_forces[i][k] += f;
-                    local_forces[j][k] -= f;
+                    rij[k] = pos[i][k] - pos[j][k];
+                    d2 += rij[k] * rij[k];
                 }
+                if (d2 <= cut2) {
+                    double d = sqrt(d2), d3 = d * d2;
 
-                ene += -1.0 / d;
+                    // Compute reciprocals once per pair instead of dividing per component.
+                    double inv_d = 1.0 / d;
+                    double inv_d3 = 1.0 / d3;
+
+                    //3 iterations
+                    for (unsigned k = 0; k < 3; ++k) {
+                        double f = -rij[k] * inv_d3;
+                        local_forces[i][k] += f;
+                        local_forces[j][k] -= f;
+                    }
+
+                    ene -= inv_d;
+                }
             }
         }
-    }
 
-    //merge forces from all threads
-    #pragma omp parallel for schedule(static) num_threads(thread_count)
-    for (unsigned i = 0; i < nbodies; ++i) {
-        for (unsigned k = 0; k < 3; ++k) {
-            for (int t = 0; t < thread_count; ++t)
-                forces[i][k] += thread_forces[(size_t)t * nbodies + i][k];
+        #pragma omp for schedule(static)
+        for (unsigned i = 0; i < nbodies; ++i) {
+            for (unsigned k = 0; k < 3; ++k) {
+                for (int t = 0; t < thread_count; ++t)
+                    forces[i][k] += thread_forces[(size_t)t * nbodies + i][k];
+            }
         }
     }
 
