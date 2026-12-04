@@ -29,7 +29,7 @@ double student_nbody(unsigned nbodies, double (*pos)[3], double cut2,
         double (*local_forces)[3] =
             thread_forces + (size_t)thread_id * nbodies;
 
-        #pragma omp for schedule(static, 1)
+        #pragma omp for schedule(dynamic, 32)
         //nbodies iterations
         for (unsigned i = 0; i < nbodies; ++i) {
             //for each iteration of the above for loop, there are
